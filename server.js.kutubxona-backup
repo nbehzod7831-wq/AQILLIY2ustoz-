@@ -1,0 +1,474 @@
+
+require("dotenv").config();
+
+const express = require("express");
+const cors = require("cors");
+const path = require("path");
+const fs = require("fs");
+const { GoogleGenAI } = require("@google/genai");
+
+const app = express();
+
+app.use(cors());
+app.use(express.json({ limit: "50kb" }));
+
+const PORT = process.env.PORT || 3001;
+const API_KEY = process.env.GEMINI_API_KEY;
+
+const ai = API_KEY
+  ? new GoogleGenAI({ apiKey: API_KEY })
+  : null;
+
+const PRIMARY_MODEL = process.env.GEMINI_MODEL || "gemini-3.6-flash";
+
+const MODELS = [
+  PRIMARY_MODEL,
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite"
+].filter((v, i, a) => a.indexOf(v) === i);
+
+const darslar = [
+  { fan: "Matematika", icon: "📐", mavzu: "Algebra va geometriya" },
+  { fan: "Fizika", icon: "⚛️", mavzu: "Mexanika va elektr" },
+  { fan: "Kimyo", icon: "🧪", mavzu: "Atom va molekulalar" },
+  { fan: "Biologiya", icon: "🧬", mavzu: "Hujayra va organizmlar" },
+  { fan: "Tarix", icon: "📜", mavzu: "Jahon tarixi" },
+  { fan: "Ingliz tili", icon: "🇬🇧", mavzu: "Grammatika va lug'at" },
+  { fan: "Geografiya", icon: "🌍", mavzu: "Dunyo geografiyasi" },
+  { fan: "Informatika", icon: "💻", mavzu: "Dasturlash asoslari" }
+];
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function isTemporaryError(error) {
+  return /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|temporarily/i.test(
+    String(error.message || error)
+  );
+}
+
+function isModelError(error) {
+  return /404|NOT_FOUND|no longer available|not supported/i.test(
+    String(error.message || error)
+  );
+}
+
+
+
+// SQLite xotira tizimi
+const db = require("./database/db");
+
+function readStudentMemory(studentId) {
+  const rows = db.prepare(`
+    SELECT question, answer, fan, mode, created_at AS date
+    FROM conversations
+    WHERE student_id = ?
+    ORDER BY id DESC
+    LIMIT 15
+  `).all(studentId);
+
+  return rows.reverse();
+}
+
+function saveStudentMemory(studentId, studentName, level, question, answer, fan, mode) {
+  db.prepare(`
+    INSERT INTO students (id, name, level)
+    VALUES (?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      level = excluded.level
+  `).run(studentId, studentName, level);
+
+  db.prepare(`
+    INSERT INTO conversations
+    (student_id, question, answer, fan, mode)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(studentId, question, answer, fan, mode);
+}
+
+// AI javob tizimi
+async function askAI(prompt) {
+  if (!ai) throw new Error("GEMINI_API_KEY sozlanmagan.");
+
+  let lastError;
+
+  for (const model of MODELS) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        console.log("AI modeli:", model);
+
+        const result = await ai.interactions.create({
+          model,
+          input: prompt,
+          store: false
+        });
+
+        if (!result.output_text) {
+          throw new Error("AI bo'sh javob qaytardi.");
+        }
+
+        return {
+          answer: result.output_text,
+          model
+        };
+      } catch (error) {
+        lastError = error;
+
+        console.log("AI xatosi:", model, error.message);
+
+        if (isModelError(error)) break;
+
+        if (isTemporaryError(error)) {
+          if (attempt < 2) {
+            await sleep(1500 * attempt);
+            continue;
+          }
+          break;
+        }
+
+        throw error;
+      }
+    }
+  }
+
+  throw lastError || new Error("AI modellari ishlamadi.");
+}
+
+// O'qituvchi prompti
+function createPrompt({ question, fan, level, history, mode, studentName }) {
+  const modes = {
+    dars: "Mavzuni o'qituvchi kabi tushuntir, misollar keltir.",
+    test: "Qiyinligi mos testlar tuz. A, B, C, D variantlaridan foydalan. Javoblarni oxirida darhol ko'rsatma.",
+    yechim: "Masalani formulalar va barcha hisoblash bosqichlari bilan yech.",
+    tahlil: "O'quvchining javobini tahlil qil, xatolarini tushuntir va to'g'ri yo'lni ko'rsat.",
+    umumiy: "Savolga aniq, foydali va tushunarli javob ber."
+  };
+
+  return `
+Sen AQLLIY USTOZ nomli professional sun'iy intellekt o'qituvchisisan.
+
+MAQSADING:
+O'quvchini yodlashga emas, tushunishga va mustaqil fikrlashga o'rgatish.
+
+QOIDALAR:
+1. O'zbek tilida ravon javob ber.
+2. Mehribon, sabrli va professional bo'l.
+3. Savolga mos javob ber.
+4. Keraksiz takrorlardan qoch.
+5. Noto'g'ri ma'lumot to'qib chiqarma.
+6. Formulalarni to'g'ri yoz.
+7. Murakkab mavzuni kichik qismlarga bo'l.
+8. O'quvchining savoliga mos misollar keltir.
+9. Agar savol tushunarsiz bo'lsa, aniqlashtir.
+10. Yakuniy javobni aniq ajrat.
+
+MATEMATIKA:
+- Algebra, geometriya, trigonometriya.
+- Tenglamalar va tengsizliklar.
+- Olimpiada masalalari.
+- Isbotlash va formulalar.
+- Har bir hisoblashni tekshir.
+
+BOSHQA FANLAR:
+- Fizika, kimyo, biologiya.
+- Tarix va geografiya.
+- Ingliz tili.
+- Informatika va dasturlash.
+
+TESTLAR:
+- Savolga mos darajada test tuz.
+- Variantlar bir-biridan farqli bo'lsin.
+- O'quvchi javob bergach, tekshir.
+- Nima uchun xato yoki to'g'ri ekanini tushuntir.
+
+O'QUVCHI MA'LUMOTLARI:
+Ismi: ${studentName}
+Fan: ${fan}
+Bilim darajasi: ${level}
+
+O'QUVCHIGA MOSLASH:
+- O'quvchiga ismi bilan murojaat qil.
+- Uning bilim darajasiga mos tushuntir.
+- Oldingi suhbatdagi ma'lumotlardan kerak bo'lganda foydalan.
+- O'quvchi oldin aytgan ma'lumotni bilmasang, to'qib chiqarma.
+
+ISHLASH REJIMI:
+${modes[mode] || modes.umumiy}
+
+OLDINGI SUHBAT:
+${history || "Hozircha oldingi suhbat yo'q."}
+
+O'QUVCHINING SAVOLI:
+${question}
+`;
+}
+
+// Asosiy sahifa
+app.get("/", (req, res) => {
+  res.sendFile(path.join(__dirname, "index.html"));
+});
+
+// Server holati
+app.get("/api/health", (req, res) => {
+  res.json({
+    project: "AQLLIY USTOZ",
+    status: "online",
+    ai: ai ? "configured" : "not_configured",
+    models: MODELS
+  });
+});
+
+// Fanlar
+app.get("/api/darslar", (req, res) => {
+  res.json(darslar);
+});
+
+// AI o'qituvchi
+app.post("/api/ai", async (req, res) => {
+  try {
+    const question = String(
+      req.body.question || req.body.savol || ""
+    ).trim();
+
+    const fan = String(req.body.fan || "Umumiy fan")
+      .trim().slice(0, 100);
+
+    const level = String(req.body.level || "O'rtacha")
+      .trim().slice(0, 50);
+
+    const mode = String(req.body.mode || "umumiy")
+      .trim().slice(0, 30);
+
+    const studentName = String(
+      req.body.studentName || req.body.name || "O'quvchi"
+    ).trim().slice(0, 80) || "O'quvchi";
+
+    const studentId = String(req.body.studentId || "default")
+      .trim();
+
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(studentId)) {
+      return res.status(400).json({
+        success: false,
+        error: "O'quvchi ID noto'g'ri."
+      });
+    }
+
+    const previousChats = readStudentMemory(studentId);
+
+    const history = previousChats.slice(-15).map((chat, index) =>
+      "Suhbat " + (index + 1) +
+      "\nO'quvchi: " + chat.question +
+      "\nUstoz: " + chat.answer
+    ).join("\n\n").slice(-12000);
+
+    if (!question) {
+      return res.status(400).json({
+        success: false,
+        error: "Savolingizni yozing."
+      });
+    }
+
+    if (question.length > 5000) {
+      return res.status(400).json({
+        success: false,
+        error: "Savol juda uzun. 5000 belgidan kam yozing."
+      });
+    }
+
+    if (!ai) {
+      return res.status(503).json({
+        success: false,
+        error: "Gemini API kaliti sozlanmagan."
+      });
+    }
+
+    const prompt = createPrompt({
+      question,
+      fan,
+      level,
+      history,
+      mode,
+      studentName
+    });
+
+    const result = await askAI(prompt);
+
+    saveStudentMemory(
+      studentId,
+      studentName,
+      level,
+      question,
+      result.answer,
+      fan,
+      mode
+    );
+
+    res.json({
+      success: true,
+      answer: result.answer,
+      model: result.model,
+      fan,
+      mode
+    });
+
+  } catch (error) {
+    console.error("AI XATOSI:", error.message);
+
+    const temporary = isTemporaryError(error);
+
+    res.status(temporary ? 503 : 500).json({
+      success: false,
+      error: temporary
+        ? "AI serveri vaqtincha band. Birozdan keyin urinib ko'ring."
+        : "AI xatosi: " + error.message
+    });
+  }
+});
+
+// O'quvchi xotirasini ko'rish
+app.get("/api/memory/:studentId", (req, res) => {
+  const studentId = String(req.params.studentId || "");
+
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(studentId)) {
+    return res.status(400).json({ success: false, error: "ID noto'g'ri." });
+  }
+
+  res.json({
+    success: true,
+    studentId,
+    total: readStudentMemory(studentId).length,
+    history: readStudentMemory(studentId)
+  });
+});
+
+// O'quvchi xotirasini tozalash
+app.delete("/api/memory/:studentId", (req, res) => {
+  const studentId = String(req.params.studentId || "");
+
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(studentId)) {
+    return res.status(400).json({
+      success: false,
+      error: "ID noto'g'ri."
+    });
+  }
+
+  db.prepare(
+    "DELETE FROM conversations WHERE student_id = ?"
+  ).run(studentId);
+
+  res.json({
+    success: true,
+    message: "Suhbat xotirasi tozalandi."
+  });
+});
+
+// Maxsus test yaratish
+app.post("/api/test", async (req, res) => {
+  try {
+    const fan = String(req.body.fan || "Matematika").slice(0, 100);
+    const topic = String(req.body.topic || "Umumiy mavzu").slice(0, 200);
+    const count = Math.max(1, Math.min(20, Number(req.body.count) || 10));
+    const level = String(req.body.level || "Qiyin").slice(0, 50);
+
+    const prompt = `
+AQLLIY USTOZ uchun test yarat.
+Fan: ${fan}
+Mavzu: ${topic}
+Savollar soni: ${count}
+Daraja: ${level}
+
+Har bir savolda A, B, C, D variantlari bo'lsin.
+Savollar takrorlanmasin.
+Javoblar kalitini oxirida alohida ber.
+O'zbek tilida yoz.
+`;
+
+    const result = await askAI(prompt);
+
+    res.json({
+      success: true,
+      test: result.answer,
+      model: result.model
+    });
+
+  } catch (error) {
+    res.status(isTemporaryError(error) ? 503 : 500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
+// Kitob qidirish
+app.get("/api/kutubxona", async (req, res) => {
+  try {
+    const q = String(req.query.q || "").trim();
+
+    if (!q) {
+      return res.status(400).json({
+        success: false,
+        error: "Kitob nomini kiriting."
+      });
+    }
+
+    if (q.length > 150) {
+      return res.status(400).json({
+        success: false,
+        error: "Qidiruv juda uzun."
+      });
+    }
+
+    const url = new URL("https://openlibrary.org/search.json");
+
+    url.searchParams.set("q", q);
+    url.searchParams.set("limit", "20");
+    url.searchParams.set(
+      "fields",
+      "key,title,author_name,first_publish_year,cover_i"
+    );
+
+    const response = await fetch(url);
+
+    if (!response.ok) {
+      throw new Error("Kitoblar bazasiga ulanish xatosi.");
+    }
+
+    const data = await response.json();
+
+    res.json({
+      success: true,
+      total: data.numFound,
+      books: (data.docs || []).map(book => ({
+        title: book.title,
+        author: book.author_name?.[0] || "Noma'lum",
+        year: book.first_publish_year || null,
+        cover: book.cover_i
+          ? `https://covers.openlibrary.org/b/id/${book.cover_i}-M.jpg`
+          : null,
+        link: `https://openlibrary.org${book.key}`
+      }))
+    });
+
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
+// 404
+app.use((req, res) => {
+  res.status(404).json({
+    success: false,
+    error: "Bunday API manzili mavjud emas."
+  });
+});
+
+// Serverni ishga tushirish
+app.listen(PORT, "0.0.0.0", () => {
+  console.log("================================");
+  console.log("🎓 AQLLIY USTOZ ISHGA TUSHDI");
+  console.log(`🌐 http://127.0.0.1:${PORT}`);
+  console.log("🤖 AI:", ai ? "TAYYOR" : "API KALIT YO'Q");
+  console.log("================================");
+});

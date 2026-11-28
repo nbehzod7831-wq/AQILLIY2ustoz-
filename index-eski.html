@@ -1,0 +1,261 @@
+
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AQLLIY USTOZ</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;padding:18px;
+ background:#080f20;color:white;
+ font-family:Arial,sans-serif;
+}
+h1{color:#8c9cff;margin-bottom:5px}
+p{color:#b9c5df}
+.card{
+ background:#172542;padding:18px;
+ margin:15px 0;border-radius:18px;
+}
+button{
+ background:#667aff;color:white;
+ border:0;padding:12px 16px;
+ border-radius:12px;cursor:pointer;
+}
+input{
+ width:100%;padding:15px;
+ border-radius:12px;border:1px solid #34466a;
+ background:#0d1930;color:white;
+ font-size:16px;outline:none;
+}
+.header{
+ display:flex;justify-content:space-between;
+ align-items:center;gap:10px;
+}
+.logo{font-size:23px;font-weight:bold;color:#8c9cff}
+.section-title{margin-top:28px}
+.categories{
+ display:grid;grid-template-columns:repeat(2,1fr);
+ gap:10px;
+}
+.category{
+ background:#172542;border:1px solid #2d4168;
+ padding:16px 8px;border-radius:14px;
+ text-align:center;cursor:pointer;
+}
+.category.active{border:1px solid #8294ff;background:#24365f}
+.category span{display:block;font-size:25px;margin-bottom:8px}
+.books{
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:12px;margin-top:16px;
+}
+.book{
+ background:#172542;padding:10px;
+ border-radius:15px;min-width:0;
+}
+.book img{
+ width:100%;height:165px;
+ object-fit:contain;background:#243653;
+ border-radius:9px;
+}
+.book h3{font-size:14px;line-height:1.4}
+.book p{font-size:12px;line-height:1.5}
+.book button{width:100%;font-size:12px;padding:11px 5px}
+.small{font-size:12px;color:#91a4cc}
+#status{text-align:center;padding:15px;color:#a9baff}
+#reader{
+ display:none;position:fixed;inset:0;
+ background:#080f20;z-index:10;padding:12px;
+}
+#reader iframe{width:100%;height:85%;border:0;border-radius:12px}
+.close{width:100%;margin-bottom:10px}
+footer{text-align:center;color:#64799e;padding:25px}
+</style>
+</head>
+<body>
+
+<header class="header">
+ <div>
+  <div class="logo">✦ AQLLIY USTOZ</div>
+  <p>Kelajagingni bilim bilan yarat!</p>
+ </div>
+ <div>🎓</div>
+</header>
+
+<div class="card">
+ <h2>🧠 AI Ustoz</h2>
+ <p>O'z savollaringga javob top va bilimlaringni oshir.</p>
+ <button onclick="location.href='#'">Ustoz bilan suhbat</button>
+</div>
+
+<h2 class="section-title">📚 AQLLIY KUTUBXONA</h2>
+<p>Bilimlar olamiga xush kelibsiz!</p>
+
+<div class="card">
+ <form id="searchForm">
+  <input id="searchInput" placeholder="Kitob yoki muallifni qidiring..." required>
+  <br><br>
+  <button type="submit" style="width:100%">🔍 Kitob qidirish</button>
+ </form>
+</div>
+
+<h3>📖 Fanlar bo'yicha</h3>
+<div class="categories" id="categories">
+ <div class="category active" data-q="mathematics">
+  <span>📐</span>Matematika
+ </div>
+ <div class="category" data-q="physics">
+  <span>⚛️</span>Fizika
+ </div>
+ <div class="category" data-q="chemistry">
+  <span>🧪</span>Kimyo
+ </div>
+ <div class="category" data-q="biology">
+  <span>🧬</span>Biologiya
+ </div>
+ <div class="category" data-q="history">
+  <span>📜</span>Tarix
+ </div>
+ <div class="category" data-q="geography">
+  <span>🌍</span>Geografiya
+ </div>
+ <div class="category" data-q="english language">
+  <span>🇬🇧</span>Ingliz tili
+ </div>
+ <div class="category" data-q="computer science">
+  <span>💻</span>Informatika
+ </div>
+</div>
+
+<h3 class="section-title" id="resultTitle">📚 Kitoblar</h3>
+<div id="status">Kitoblar yuklanmoqda...</div>
+<div class="books" id="books"></div>
+
+<div class="card">
+ <h3>🌟 Bilim — eng katta boylik!</h3>
+ <p>AQLLIY USTOZ bilan har kuni yangi bilimlarni o'rganing.</p>
+</div>
+
+<div id="reader">
+ <button class="close" onclick="closeReader()">✕ Kutubxonaga qaytish</button>
+ <iframe id="readerFrame" title="Elektron kitob"></iframe>
+ <p class="small">Agar kitob ochilmasa, uning kutubxona sahifasidan foydalaning.</p>
+</div>
+
+<footer>AQLLIY USTOZ © 2026</footer>
+
+<script>
+const books = document.getElementById("books");
+const statusBox = document.getElementById("status");
+const searchInput = document.getElementById("searchInput");
+const resultTitle = document.getElementById("resultTitle");
+
+async function searchBooks(query){
+ if(!query.trim()) return;
+
+ books.replaceChildren();
+ statusBox.textContent="📚 Kitoblar qidirilmoqda...";
+ resultTitle.textContent="📚 "+query+" kitoblari";
+
+ try{
+  const url=new URL("https://openlibrary.org/search.json");
+  url.searchParams.set("q",query);
+  url.searchParams.set("limit","20");
+  url.searchParams.set(
+   "fields",
+   "key,title,author_name,first_publish_year,cover_i,ia,public_scan_b"
+  );
+
+  const response=await fetch(url);
+
+  if(!response.ok) throw new Error("Internet xatosi");
+
+  const data=await response.json();
+  books.replaceChildren();
+
+  if(!data.docs || data.docs.length===0){
+   statusBox.textContent="Kitob topilmadi.";
+   return;
+  }
+
+  data.docs.forEach(book=>{
+   const item=document.createElement("div");
+   item.className="book";
+
+   const img=document.createElement("img");
+   img.alt="Kitob muqovasi";
+
+   if(book.cover_i){
+    img.src="https://covers.openlibrary.org/b/id/"+book.cover_i+"-M.jpg";
+   }else{
+    img.src="https://placehold.co/150x200/243653/ffffff?text=Kitob";
+   }
+
+   const title=document.createElement("h3");
+   title.textContent=book.title || "Noma'lum kitob";
+
+   const author=document.createElement("p");
+   author.textContent="✍️ "+(book.author_name?.[0] || "Muallif noma'lum");
+
+   const year=document.createElement("p");
+   year.textContent=book.first_publish_year || "";
+
+   const btn=document.createElement("button");
+
+   const archiveId=book.ia?.[0];
+   const free=book.public_scan_b===true && archiveId;
+
+   btn.textContent=free ? "📖 O'qish" : "ℹ️ Kitob haqida";
+
+   btn.addEventListener("click",()=>{
+    if(free){
+     openReader("https://archive.org/embed/"+encodeURIComponent(archiveId));
+    }else{
+     window.open(
+      "https://openlibrary.org"+book.key,
+      "_blank",
+      "noopener"
+     );
+    }
+   });
+
+   item.append(img,title,author,year,btn);
+   books.appendChild(item);
+  });
+
+  statusBox.textContent="Topilgan kitoblar: "+data.docs.length;
+
+ }catch(error){
+  statusBox.textContent="Internetga ulanishda xatolik. Qayta urinib ko'ring.";
+ }
+}
+
+document.getElementById("searchForm").addEventListener("submit",e=>{
+ e.preventDefault();
+ searchBooks(searchInput.value);
+});
+
+document.querySelectorAll(".category").forEach(category=>{
+ category.addEventListener("click",()=>{
+  document.querySelectorAll(".category").forEach(c=>c.classList.remove("active"));
+  category.classList.add("active");
+  searchInput.value=category.dataset.q;
+  searchBooks(category.dataset.q);
+ });
+});
+
+function openReader(url){
+ document.getElementById("readerFrame").src=url;
+ document.getElementById("reader").style.display="block";
+}
+
+function closeReader(){
+ document.getElementById("reader").style.display="none";
+ document.getElementById("readerFrame").src="about:blank";
+}
+
+searchBooks("mathematics");
+</script>
+</body>
+</html>
