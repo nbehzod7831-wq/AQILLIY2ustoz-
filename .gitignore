@@ -20,3 +20,13 @@ check.json
 tekshiruv.json
 ids-*.json
 *-AUDIT.txt
+
+# Eski va zaxira fayllar
+*-eski.*
+*-zaxira.*
+*-old.*
+*-backup*
+*.backup*
+test-*.json
+*-AUDIT.txt
+check-script-2.js
